@@ -1,0 +1,26 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() &&
+        request.auth.token.email == 'REPLACE_WITH_ADMIN_GMAIL' &&
+        request.auth.token.email_verified == true;
+    }
+    match /scholarApplications/{uid} {
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.status == 'PENDING';
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow update: if isAdmin() ||
+        (signedIn() && request.auth.uid == uid
+          && resource.data.status == 'FOR REVISION'
+          && request.resource.data.status == 'PENDING'
+          && request.resource.data.uid == resource.data.uid);
+      allow delete: if isAdmin();
+    }
+    match /scholarshipTypes/{typeId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}
