@@ -4,7 +4,10 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function isAdmin() {
       return signedIn() &&
-        request.auth.token.email == 'REPLACE_WITH_ADMIN_GMAIL' &&
+        request.auth.token.email in [
+          "roosevelt.gazo@sorsu.edu.ph",
+          "scholarship_bc@sorsu.edu.ph"
+        ] &&
         request.auth.token.email_verified == true;
     }
     match /scholarApplications/{uid} {

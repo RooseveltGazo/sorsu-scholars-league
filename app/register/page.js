@@ -40,8 +40,15 @@ function Field({
   type = "text",
   required = false,
   placeholder = "",
+  minLength,
   maxLength,
-  inputMode
+  pattern,
+  title,
+  inputMode,
+  readOnly = false,
+  max,
+  onKeyDown,
+  onBeforeInput
 }) {
   return (
     <label className="field">
@@ -55,9 +62,20 @@ function Field({
         value={value || ""}
         required={required}
         placeholder={placeholder}
+        minLength={minLength}
         maxLength={maxLength}
+        pattern={pattern}
+        title={title}
         inputMode={inputMode}
-        onChange={(e) => onChange(e.target.value)}
+        readOnly={readOnly}
+        max={max}
+        onKeyDown={onKeyDown}
+        onBeforeInput={onBeforeInput}
+        onChange={(e) => {
+          if (!readOnly && onChange) {
+            onChange(e.target.value);
+          }
+        }}
       />
     </label>
   );
@@ -74,6 +92,11 @@ export default function Register() {
 
   const router = useRouter();
 
+  const today = new Date();
+  const maxBirthdayDate = `${today.getFullYear() - 17}-${String(
+    today.getMonth() + 1
+  ).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+
   // Helper: Check if selected scholarship type requires batch selection
   function typeRequiresBatch(typeName) {
     const upper = (typeName || "").trim().toUpperCase();
@@ -81,11 +104,11 @@ export default function Register() {
     const found = types.find(
       (t) => (t.name || "").trim().toUpperCase() === upper
     );
-    if (!found) return false;
+    if (!found) return true;
     if (typeof found.requiresBatch === "boolean") {
-      return found.requiresBatch && (found.batches || []).length > 0;
+      return found.requiresBatch;
     }
-    return (found.batches || []).length > 0;
+    return true;
   }
 
   useEffect(() => {
@@ -178,6 +201,35 @@ export default function Register() {
     update("personal", "contactNumber", digitsOnly);
   }
 
+  function handleNumericKeyDown(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const allowedKeys = [
+      "Backspace",
+      "Delete",
+      "Tab",
+      "Escape",
+      "Enter",
+      "ArrowLeft",
+      "ArrowRight",
+      "ArrowUp",
+      "ArrowDown",
+      "Home",
+      "End",
+      "Unidentified",
+      "Process"
+    ];
+    if (allowedKeys.includes(e.key)) return;
+    if (!/^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+    }
+  }
+
+  function handleNumericBeforeInput(e) {
+    if (e.data && /[^0-9]/.test(e.data)) {
+      e.preventDefault();
+    }
+  }
+
   function formatBatchLabel(b) {
     const str = String(b || "").trim();
     if (!str) return "";
@@ -194,13 +246,15 @@ export default function Register() {
       (s.scholarshipType || "").trim().toUpperCase()
   );
   const showBatchDropdown =
-    s.scholarshipRecipient === "Yes" &&
     (s.scholarshipType || "").trim().toUpperCase() !== "OTHERS" &&
     typeRequiresBatch(s.scholarshipType);
 
   function validateStep0() {
     if (!p.fullName?.trim()) return "Please enter your full name.";
     if (!p.birthday?.trim()) return "Please enter your birthday.";
+    if (p.birthday.trim() > maxBirthdayDate) {
+      return "Applicants must be at least 17 years old.";
+    }
     if (!p.sex?.trim()) return "Please select your sex.";
     if (!p.zipCode?.trim() || p.zipCode.trim().length !== 4) {
       return "Please enter a valid 4-digit ZIP code.";
@@ -208,7 +262,7 @@ export default function Register() {
     if (!p.contactNumber || p.contactNumber.length !== 11) {
       return "Contact number must be exactly 11 digits (e.g., 09123456789).";
     }
-    if (!p.email?.trim()) return "Please enter your email address.";
+    if (!(user?.email || p.email)?.trim()) return "Please enter your email address.";
     if (!p.street?.trim()) return "Please enter your street / house number.";
     if (!p.barangay?.trim()) return "Please enter your barangay.";
     if (!p.city?.trim()) return "Please enter your municipality / city.";
@@ -227,6 +281,16 @@ export default function Register() {
     if (!f.familyClassifications || f.familyClassifications.length === 0) {
       return "Please select at least one family classification (select 'None' if not applicable).";
     }
+    const yearlyIncome = String(f.yearlyPerCapitaIncome || "").trim();
+    if (!yearlyIncome) {
+      return "Please enter your household per capita income (yearly).";
+    }
+    if (!/^\d+$/.test(yearlyIncome)) {
+      return "Household per capita income (yearly) must contain numbers only.";
+    }
+    if (Number(yearlyIncome) > 500000) {
+      return "Household per capita income (yearly) must not exceed 500,000 pesos.";
+    }
     return "";
   }
 
@@ -234,23 +298,22 @@ export default function Register() {
     if (!s.school?.trim()) return "Please enter your school.";
     if (!s.course?.trim()) return "Please enter your course.";
     if (!s.yearLevel?.trim()) return "Please select your year level.";
-    if (!s.studentId?.trim()) return "Please enter your Student ID number.";
+    if (!/^\d{6,9}$/.test(String(s.studentId || "").trim())) {
+      return "Student ID number must be 6 to 9 digits (numbers only).";
+    }
     if (!s.studentType?.trim()) return "Please select your type of student.";
-    if (!s.scholarshipRecipient?.trim()) {
-      return "Please indicate whether you are a scholarship recipient.";
+
+    const typeUpper = (s.scholarshipType || "").trim().toUpperCase();
+    if (!typeUpper) {
+      return "Please select your scholarship type.";
     }
-    if (s.scholarshipRecipient === "Yes") {
-      const typeUpper = (s.scholarshipType || "").trim().toUpperCase();
-      if (!typeUpper) {
-        return "Please select your scholarship type.";
-      }
-      if (typeUpper === "OTHERS" && !s.scholarshipTypeOther?.trim()) {
-        return "Please specify your scholarship type.";
-      }
-      if (showBatchDropdown && !s.batch?.trim()) {
-        return "Please select your scholarship batch.";
-      }
+    if (typeUpper === "OTHERS" && !s.scholarshipTypeOther?.trim()) {
+      return "Please specify your scholarship type.";
     }
+    if (showBatchDropdown && !s.batch?.trim()) {
+      return "Please select your scholarship batch.";
+    }
+
     return "";
   }
 
@@ -296,15 +359,13 @@ export default function Register() {
     try {
       setBusy(true);
 
-      const isRecipient = s.scholarshipRecipient === "Yes";
-      const typeUpper = isRecipient
-        ? (s.scholarshipType || "").trim().toUpperCase()
-        : "";
+      const accountEmail = (user.email || p.email || "").trim();
+      const typeUpper = (s.scholarshipType || "").trim().toUpperCase();
       const isOthers = typeUpper === "OTHERS";
 
       const profile = {
         uid: user.uid,
-        email: user.email,
+        email: accountEmail,
 
         personal: {
           ...data.personal,
@@ -314,7 +375,7 @@ export default function Register() {
           sex: p.sex.trim(),
           zipCode: p.zipCode.trim(),
           contactNumber: p.contactNumber.trim(),
-          email: p.email.trim(),
+          email: accountEmail,
           street: p.street.trim(),
           barangay: p.barangay.trim(),
           city: p.city.trim(),
@@ -328,7 +389,7 @@ export default function Register() {
           motherFullMaidenName: f.motherFullMaidenName.trim(),
           familyClassifications: f.familyClassifications || [],
           dswdHouseholdNumber: (f.dswdHouseholdNumber || "").trim(),
-          yearlyPerCapitaIncome: (f.yearlyPerCapitaIncome || "").trim()
+          yearlyPerCapitaIncome: String(f.yearlyPerCapitaIncome || "").trim()
         },
 
         student: {
@@ -339,14 +400,13 @@ export default function Register() {
           lrn: (s.lrn || "").trim(),
           studentId: s.studentId.trim(),
           studentType: s.studentType.trim(),
-          scholarshipRecipient: s.scholarshipRecipient.trim(),
-          scholarshipType: isRecipient ? typeUpper : "",
-          scholarshipTypeOther:
-            isRecipient && isOthers
-              ? (s.scholarshipTypeOther || "").trim()
-              : "",
+          scholarshipRecipient: "Yes",
+          scholarshipType: typeUpper,
+          scholarshipTypeOther: isOthers
+            ? (s.scholarshipTypeOther || "").trim()
+            : "",
           batch:
-            isRecipient && !isOthers && showBatchDropdown
+            !isOthers && showBatchDropdown
               ? formatBatchLabel(s.batch)
               : ""
         },
@@ -381,24 +441,85 @@ export default function Register() {
 
   return (
     <main className="formPage">
-      <header className="topbar">
-        <a href="/" className="brand">
-          <div className="seal">
+      <header
+        className="topbar"
+        style={{
+          padding: "10px 12px",
+          gap: "8px",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "nowrap"
+        }}
+      >
+        <a
+          href="/"
+          className="brand"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            minWidth: 0,
+            flex: "1 1 auto"
+          }}
+        >
+          <div
+            className="seal"
+            style={{
+              width: "34px",
+              height: "34px",
+              flexShrink: 0
+            }}
+          >
             <Image
               src={logo}
               alt="Scholar's League Logo"
-              width={40}
-              height={40}
+              width={34}
+              height={34}
               priority
             />
           </div>
-          <div className="brandText">
-            <strong>SCHOLAR’S LEAGUE</strong>
-            <small>Official Registry Portal</small>
+          <div
+            className="brandText"
+            style={{
+              minWidth: 0,
+              lineHeight: 1.15
+            }}
+          >
+            <strong
+              style={{
+                display: "block",
+                fontSize: "clamp(11.5px, 3.3vw, 16px)",
+                letterSpacing: "0.02em",
+                whiteSpace: "nowrap"
+              }}
+            >
+              SCHOLAR’S LEAGUE
+            </strong>
+            <small
+              style={{
+                display: "block",
+                fontSize: "clamp(9.5px, 2.5vw, 12px)",
+                marginTop: "2px",
+                whiteSpace: "nowrap"
+              }}
+            >
+              Official Registry Portal
+            </small>
           </div>
         </a>
 
-        <span className="pageTag">Scholar Profiling</span>
+        <span
+          className="pageTag"
+          style={{
+            fontSize: "clamp(8.5px, 2.3vw, 11px)",
+            padding: "5px 9px",
+            letterSpacing: "0.03em",
+            whiteSpace: "nowrap",
+            flexShrink: 0
+          }}
+        >
+          Scholar Profiling
+        </span>
       </header>
 
       <div className="steps" role="navigation" aria-label="Registration Steps">
@@ -487,6 +608,7 @@ export default function Register() {
               label="Birthday"
               type="date"
               value={p.birthday}
+              max={maxBirthdayDate}
               onChange={(v) =>
                 update("personal", "birthday", v)
               }
@@ -541,10 +663,8 @@ export default function Register() {
             <Field
               label="Email Address"
               type="email"
-              value={p.email}
-              onChange={(v) =>
-                update("personal", "email", v)
-              }
+              value={user?.email || p.email}
+              readOnly
               required
             />
 
@@ -703,14 +823,21 @@ export default function Register() {
             <Field
               label="Household Per Capita Income (Yearly)"
               value={f.yearlyPerCapitaIncome}
-              placeholder="e.g. 50,000"
-              onChange={(v) =>
-                update(
-                  "family",
-                  "yearlyPerCapitaIncome",
-                  v
-                )
-              }
+              inputMode="numeric"
+              pattern="[0-9]+"
+              title="Household per capita income (yearly) must contain numbers only."
+              maxLength={6}
+              placeholder="e.g. 50000"
+              onKeyDown={handleNumericKeyDown}
+              onBeforeInput={handleNumericBeforeInput}
+              onChange={(v) => {
+                const digitsOnly = v.replace(/[^0-9]/g, "").slice(0, 6);
+                if (digitsOnly !== "" && Number(digitsOnly) > 500000) {
+                  return;
+                }
+                update("family", "yearlyPerCapitaIncome", digitsOnly);
+              }}
+              required
             />
 
           </div>
@@ -775,18 +902,27 @@ export default function Register() {
               <Field
                 label="Learner’s Reference Number"
                 value={s.lrn}
+                inputMode="numeric"
+                maxLength={30}
                 placeholder="12-digit LRN (if applicable)"
                 onChange={(v) =>
-                  update("student", "lrn", v)
+                  update("student", "lrn", v.replace(/\D/g, "").slice(0, 30))
                 }
               />
 
               <Field
                 label="Student ID Number"
                 value={s.studentId}
+                inputMode="numeric"
+                minLength={6}
+                maxLength={9}
+                pattern="[0-9]{6,9}"
+                title="Student ID number must be 6 to 9 digits (numbers only)."
                 placeholder="School ID Number"
+                onKeyDown={handleNumericKeyDown}
+                onBeforeInput={handleNumericBeforeInput}
                 onChange={(v) =>
-                  update("student", "studentId", v)
+                  update("student", "studentId", v.replace(/[^0-9]/g, "").slice(0, 9))
                 }
                 required
               />
@@ -821,121 +957,89 @@ export default function Register() {
 
               <label className="field">
                 <span>
-                  Scholarship recipient? <em className="req">*</em>
+                  Scholarship Type <em className="req">*</em>
                 </span>
 
                 <select
                   required
-                  value={s.scholarshipRecipient}
+                  value={s.scholarshipType}
                   onChange={(e) => {
-                    const val = e.target.value;
+                    const chosen = e.target.value;
                     update(
                       "student",
-                      "scholarshipRecipient",
-                      val
+                      "scholarshipType",
+                      chosen
                     );
-                    if (val !== "Yes") {
-                      update("student", "scholarshipType", "");
+
+                    if (chosen.toUpperCase() !== "OTHERS") {
                       update("student", "scholarshipTypeOther", "");
-                      update("student", "batch", "");
                     }
+
+                    update(
+                      "student",
+                      "batch",
+                      ""
+                    );
                   }}
                 >
-                  <option value="">Select</option>
-                  <option>Yes</option>
-                  <option>No</option>
+                  <option value="">Select type</option>
+
+                  {types.map((t) => (
+                    <option
+                      key={t.id}
+                      value={t.name}
+                    >
+                      {t.name}
+                    </option>
+                  ))}
                 </select>
               </label>
 
-              {s.scholarshipRecipient === "Yes" && (
-                <>
-                  <label className="field">
-                    <span>
-                      Scholarship Type <em className="req">*</em>
-                    </span>
+              {(s.scholarshipType || "").toUpperCase() === "OTHERS" && (
+                <Field
+                  label="Specify scholarship type"
+                  value={s.scholarshipTypeOther}
+                  placeholder="Enter your scholarship program"
+                  onChange={(v) =>
+                    update(
+                      "student",
+                      "scholarshipTypeOther",
+                      v
+                    )
+                  }
+                  required
+                />
+              )}
 
-                    <select
-                      required
-                      value={s.scholarshipType}
-                      onChange={(e) => {
-                        const chosen = e.target.value;
-                        update(
-                          "student",
-                          "scholarshipType",
-                          chosen
-                        );
+              {showBatchDropdown && (
+                <label className="field">
+                  <span>
+                    Batch <em className="req">*</em>
+                  </span>
 
-                        if (chosen.toUpperCase() !== "OTHERS") {
-                          update("student", "scholarshipTypeOther", "");
-                        }
+                  <select
+                    required
+                    value={s.batch}
+                    onChange={(e) =>
+                      update(
+                        "student",
+                        "batch",
+                        e.target.value
+                      )
+                    }
+                  >
+                    <option value="">Select batch</option>
 
-                        update(
-                          "student",
-                          "batch",
-                          ""
-                        );
-                      }}
-                    >
-                      <option value="">Select type</option>
-
-                      {types.map((t) => (
-                        <option
-                          key={t.id}
-                          value={t.name}
-                        >
-                          {t.name}
+                    {(selectedTypeObj?.batches || []).map((b) => {
+                      const formatted = formatBatchLabel(b);
+                      return (
+                        <option key={b} value={formatted}>
+                          {formatted}
                         </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  {(s.scholarshipType || "").toUpperCase() === "OTHERS" && (
-                    <Field
-                      label="Specify scholarship type"
-                      value={s.scholarshipTypeOther}
-                      placeholder="Enter your scholarship program"
-                      onChange={(v) =>
-                        update(
-                          "student",
-                          "scholarshipTypeOther",
-                          v
-                        )
-                      }
-                      required
-                    />
-                  )}
-
-                  {showBatchDropdown && (
-                    <label className="field">
-                      <span>
-                        Batch <em className="req">*</em>
-                      </span>
-
-                      <select
-                        required
-                        value={s.batch}
-                        onChange={(e) =>
-                          update(
-                            "student",
-                            "batch",
-                            e.target.value
-                          )
-                        }
-                      >
-                        <option value="">Select batch</option>
-
-                        {(selectedTypeObj?.batches || []).map((b) => {
-                          const formatted = formatBatchLabel(b);
-                          return (
-                            <option key={b} value={formatted}>
-                              {formatted}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    </label>
-                  )}
-                </>
+                      );
+                    })}
+                  </select>
+                </label>
               )}
 
             </div>

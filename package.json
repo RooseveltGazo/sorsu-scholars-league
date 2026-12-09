@@ -9,9 +9,11 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@emailjs/browser": "^5.0.3",
     "firebase": "^11.0.0",
     "jspdf": "^2.5.2",
     "next": "^15.1.0",
+    "nodemailer": "^10.6.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

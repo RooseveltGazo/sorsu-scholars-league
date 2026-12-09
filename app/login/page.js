@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import Image from "next/image";
-import { signInWithPopup } from "firebase/auth";
+import Link from "next/link";
+import { signInWithPopup, signOut } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import {
   auth,
@@ -16,6 +17,7 @@ import logo from "../../src/images/logo.png";
 // Admin Gmail address(es)
 const ADMIN_EMAILS = [
   "roosevelt.gazo@sorsu.edu.ph",
+  "scholarship_bc@sorsu.edu.ph"
 ];
 
 export default function Login() {
@@ -24,6 +26,7 @@ export default function Login() {
   const router = useRouter();
 
   async function login() {
+    if (busy) return;
     setError("");
 
     if (!firebaseReady || !auth || !db) {
@@ -38,7 +41,13 @@ export default function Login() {
       const user = result.user;
 
       if (!user.email) {
+        await signOut(auth);
         throw new Error("Google account email is unavailable.");
+      }
+
+      if (!user.emailVerified) {
+        await signOut(auth);
+        throw new Error("Your Google account email is not verified.");
       }
 
       // I-check kung admin Gmail ang nag-sign in -> diretso sa /admin
@@ -66,22 +75,24 @@ export default function Login() {
         router.replace("/register");
       }
 
-    } catch (error) {
-      console.error("Login error:", error);
+    } catch (err) {
+      console.error("Login error:", err);
 
-      if (error.code === "auth/popup-closed-by-user") {
+      if (err.code === "auth/popup-closed-by-user") {
         setError("Google sign-in was cancelled. Please try again.");
-      } else if (error.code === "auth/unauthorized-domain") {
+      } else if (err.code === "auth/cancelled-popup-request") {
+        setError("Sign-in request was interrupted. Please try again.");
+      } else if (err.code === "auth/unauthorized-domain") {
         setError("This website domain is not authorized in Firebase.");
-      } else if (error.code === "auth/popup-blocked") {
+      } else if (err.code === "auth/popup-blocked") {
         setError("Your browser blocked the Google sign-in popup.");
       } else if (
-        error.code === "permission-denied" ||
-        error.code === "firestore/permission-denied"
+        err.code === "permission-denied" ||
+        err.code === "firestore/permission-denied"
       ) {
         setError("Database access denied. Please check Firestore Security Rules.");
       } else {
-        setError(error.message || "Unable to sign in. Please try again.");
+        setError(err.message || "Unable to sign in. Please try again.");
       }
 
     } finally {
@@ -91,24 +102,85 @@ export default function Login() {
 
   return (
     <main className="portalPage">
-      <header className="topbar">
-        <a href="/" className="brand">
-          <div className="seal">
+      <header
+        className="topbar"
+        style={{
+          padding: "10px 12px",
+          gap: "8px",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "nowrap"
+        }}
+      >
+        <Link
+          href="/"
+          className="brand"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            minWidth: 0,
+            flex: "1 1 auto"
+          }}
+        >
+          <div
+            className="seal"
+            style={{
+              width: "34px",
+              height: "34px",
+              flexShrink: 0
+            }}
+          >
             <Image
               src={logo}
               alt="Scholar's League Logo"
-              width={40}
-              height={40}
+              width={34}
+              height={34}
               priority
             />
           </div>
-          <div className="brandText">
-            <strong>SCHOLAR’S LEAGUE</strong>
-            <small>Official Registry Portal</small>
+          <div
+            className="brandText"
+            style={{
+              minWidth: 0,
+              lineHeight: 1.15
+            }}
+          >
+            <strong
+              style={{
+                display: "block",
+                fontSize: "clamp(11.5px, 3.3vw, 16px)",
+                letterSpacing: "0.02em",
+                whiteSpace: "nowrap"
+              }}
+            >
+              SCHOLARS' LEAGUE
+            </strong>
+            <small
+              style={{
+                display: "block",
+                fontSize: "clamp(9.5px, 2.5vw, 12px)",
+                marginTop: "2px",
+                whiteSpace: "nowrap"
+              }}
+            >
+              Official Registry Portal
+            </small>
           </div>
-        </a>
+        </Link>
 
-        <span className="pageTag">Portal Sign In</span>
+        <span
+          className="pageTag"
+          style={{
+            fontSize: "clamp(8.5px, 2.3vw, 11px)",
+            padding: "5px 9px",
+            letterSpacing: "0.03em",
+            whiteSpace: "nowrap",
+            flexShrink: 0
+          }}
+        >
+          Portal Sign In
+        </span>
       </header>
 
       <div className="portalBody">
@@ -135,6 +207,7 @@ export default function Login() {
           </p>
 
           <button
+            type="button"
             className="btn primary full"
             onClick={login}
             disabled={busy}
@@ -146,9 +219,9 @@ export default function Login() {
             <p className="error" role="alert">{error}</p>
           )}
 
-          <a className="backLink" href="/">
-            ← Back to landing page
-          </a>
+          <Link className="backLink" href="/">
+            Back
+          </Link>
         </section>
       </div>
     </main>

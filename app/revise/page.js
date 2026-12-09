@@ -87,11 +87,11 @@ export default function Revise() {
     const found = types.find(
       (t) => (t.name || "").trim().toUpperCase() === upper
     );
-    if (!found) return false;
+    if (!found) return true;
     if (typeof found.requiresBatch === "boolean") {
-      return found.requiresBatch && (found.batches || []).length > 0;
+      return found.requiresBatch;
     }
-    return (found.batches || []).length > 0;
+    return true;
   }
 
   useEffect(() => {
@@ -282,15 +282,31 @@ export default function Revise() {
     });
   }
 
-  const selectedTypeObj = types.find(
+  // Include current stored type if it was later deleted by admin so user sees what they had
+  const availableTypes = [...types];
+  const currentTypeUpper = (form.student.scholarshipType || "").trim().toUpperCase();
+  if (
+    currentTypeUpper &&
+    !availableTypes.some(
+      (t) => (t.name || "").trim().toUpperCase() === currentTypeUpper
+    )
+  ) {
+    availableTypes.unshift({
+      id: `legacy_${currentTypeUpper}`,
+      name: currentTypeUpper,
+      batches: form.student.batch ? [form.student.batch] : []
+    });
+  }
+
+  const selectedTypeObj = availableTypes.find(
     (t) =>
       (t.name || "").trim().toUpperCase() ===
       (form.student.scholarshipType || "").trim().toUpperCase()
   );
+  const isOthersSelected =
+    (form.student.scholarshipType || "").trim().toUpperCase() === "OTHERS";
   const showBatchDropdown =
-    form.student.scholarshipRecipient === "Yes" &&
-    (form.student.scholarshipType || "").trim().toUpperCase() !== "OTHERS" &&
-    typeRequiresBatch(form.student.scholarshipType);
+    !isOthersSelected && typeRequiresBatch(form.student.scholarshipType);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -386,25 +402,20 @@ export default function Revise() {
       return;
     }
 
-    const isRecipient = s.scholarshipRecipient === "Yes";
-    const typeUpper = isRecipient
-      ? (s.scholarshipType || "").trim().toUpperCase()
-      : "";
+    const typeUpper = (s.scholarshipType || "").trim().toUpperCase();
     const isOthers = typeUpper === "OTHERS";
 
-    if (isRecipient) {
-      if (!typeUpper) {
-        setError("Please select your scholarship type.");
-        return;
-      }
-      if (isOthers && !s.scholarshipTypeOther?.trim()) {
-        setError("Please specify your other scholarship type.");
-        return;
-      }
-      if (showBatchDropdown && !s.batch?.trim()) {
-        setError("Please select your scholarship batch.");
-        return;
-      }
+    if (!typeUpper) {
+      setError("Please select your scholarship type.");
+      return;
+    }
+    if (isOthers && !s.scholarshipTypeOther?.trim()) {
+      setError("Please specify your other scholarship type.");
+      return;
+    }
+    if (showBatchDropdown && !s.batch?.trim()) {
+      setError("Please select your scholarship batch.");
+      return;
     }
 
     try {
@@ -414,14 +425,13 @@ export default function Revise() {
         doc(db, "scholarApplications", user.uid),
         {
           personal: {
-            ...p,
             fullName: p.fullName.trim(),
             extensionName: (p.extensionName || "").trim(),
             birthday: p.birthday.trim(),
             sex: p.sex.trim(),
             zipCode: p.zipCode.trim(),
             contactNumber: p.contactNumber.trim(),
-            email: user.email || p.email,
+            email: user.email || p.email || "",
             street: p.street.trim(),
             barangay: p.barangay.trim(),
             city: p.city.trim(),
@@ -430,7 +440,6 @@ export default function Revise() {
           },
 
           family: {
-            ...f,
             fatherFullName: f.fatherFullName.trim(),
             motherFullMaidenName: f.motherFullMaidenName.trim(),
             familyClassifications: f.familyClassifications || [],
@@ -439,7 +448,6 @@ export default function Revise() {
           },
 
           student: {
-            ...s,
             school: s.school.trim(),
             course: s.course.trim(),
             yearLevel: s.yearLevel.trim(),
@@ -447,18 +455,17 @@ export default function Revise() {
             studentId: s.studentId.trim(),
             studentType: s.studentType.trim(),
             scholarshipRecipient: s.scholarshipRecipient.trim(),
-            scholarshipType: isRecipient ? typeUpper : "",
-            scholarshipTypeOther:
-              isRecipient && isOthers
-                ? (s.scholarshipTypeOther || "").trim()
-                : "",
+            scholarshipType: typeUpper,
+            scholarshipTypeOther: isOthers
+              ? (s.scholarshipTypeOther || "").trim()
+              : "",
             batch:
-              isRecipient && !isOthers && showBatchDropdown
+              !isOthers && showBatchDropdown
                 ? formatBatchLabel(s.batch)
                 : ""
           },
 
-          email: user.email || p.email,
+          email: user.email || p.email || "",
 
           status: "PENDING",
           revisionNote: "",
@@ -475,28 +482,18 @@ export default function Revise() {
     } catch (err) {
       console.error("Update failed:", err);
 
-      setError(
-        "Unable to save your information. Please check your internet connection or contact the administrator."
-      );
+      if (err?.code === "permission-denied") {
+        setError(
+          "Permission denied: Firestore rules blocked this update. Please contact the administrator."
+        );
+      } else {
+        setError(
+          `Unable to save your information (${err?.code || "unknown-error"}). Please try again.`
+        );
+      }
     } finally {
       setSaving(false);
     }
-  }
-
-  // Include current stored type if it was later deleted by admin so user sees what they had
-  const availableTypes = [...types];
-  const currentTypeUpper = (form.student.scholarshipType || "").trim().toUpperCase();
-  if (
-    currentTypeUpper &&
-    !availableTypes.some(
-      (t) => (t.name || "").trim().toUpperCase() === currentTypeUpper
-    )
-  ) {
-    availableTypes.unshift({
-      id: `legacy_${currentTypeUpper}`,
-      name: currentTypeUpper,
-      batches: form.student.batch ? [form.student.batch] : []
-    });
   }
 
   const headerJSX = (
@@ -511,13 +508,13 @@ export default function Revise() {
             priority
           />
         </div>
-        <div className="brandText">
-          <strong>SCHOLAR’S LEAGUE</strong>
-          <small>Official Registry Portal</small>
+        <div className="brandText" style={{ minWidth: 0, overflow: "hidden" }}>
+          <strong style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "block" }}>SCHOLAR’S LEAGUE</strong>
+          <small style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "block" }}>Official Registry Portal</small>
         </div>
       </a>
 
-      <span className="pageTag">Application Revision</span>
+      <span className="pageTag" style={{ flexShrink: 0, whiteSpace: "nowrap" }}>Application Revision</span>
     </header>
   );
 
@@ -1076,11 +1073,6 @@ export default function Revise() {
                       "scholarshipRecipient",
                       val
                     );
-                    if (val !== "Yes") {
-                      updateField("student", "scholarshipType", "");
-                      updateField("student", "scholarshipTypeOther", "");
-                      updateField("student", "batch", "");
-                    }
                   }}
                   required
                 >
@@ -1090,103 +1082,99 @@ export default function Revise() {
                 </select>
               </label>
 
-              {form.student.scholarshipRecipient === "Yes" && (
-                <>
-                  <label className="field">
-                    <span>
-                      Scholarship Type <em className="req">*</em>
-                    </span>
-                    <select
-                      value={form.student.scholarshipType}
-                      onChange={(e) => {
-                        const chosen = e.target.value;
-                        updateField(
-                          "student",
-                          "scholarshipType",
-                          chosen
-                        );
+              <label className="field">
+                <span>
+                  Scholarship Type <em className="req">*</em>
+                </span>
+                <select
+                  value={form.student.scholarshipType}
+                  onChange={(e) => {
+                    const chosen = e.target.value;
+                    updateField(
+                      "student",
+                      "scholarshipType",
+                      chosen
+                    );
 
-                        if (chosen.toUpperCase() !== "OTHERS") {
-                          updateField(
-                            "student",
-                            "scholarshipTypeOther",
-                            ""
-                          );
-                        }
+                    if (chosen.toUpperCase() !== "OTHERS") {
+                      updateField(
+                        "student",
+                        "scholarshipTypeOther",
+                        ""
+                      );
+                    }
 
-                        updateField("student", "batch", "");
-                      }}
-                      required
+                    updateField("student", "batch", "");
+                  }}
+                  required
+                >
+                  <option value="">
+                    Select scholarship type
+                  </option>
+
+                  {availableTypes.map((t) => (
+                    <option
+                      key={t.id}
+                      value={t.name}
                     >
-                      <option value="">
-                        Select scholarship type
-                      </option>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-                      {availableTypes.map((t) => (
+              {(form.student.scholarshipType || "").toUpperCase() === "OTHERS" && (
+                <label className="field">
+                  <span>
+                    Specify Other Scholarship <em className="req">*</em>
+                  </span>
+                  <input
+                    type="text"
+                    placeholder="Enter your scholarship program"
+                    value={form.student.scholarshipTypeOther}
+                    onChange={(e) =>
+                      updateField(
+                        "student",
+                        "scholarshipTypeOther",
+                        e.target.value
+                      )
+                    }
+                    required
+                  />
+                </label>
+              )}
+
+              {showBatchDropdown && (
+                <label className="field">
+                  <span>
+                    Batch <em className="req">*</em>
+                  </span>
+                  <select
+                    value={form.student.batch}
+                    onChange={(e) =>
+                      updateField(
+                        "student",
+                        "batch",
+                        e.target.value
+                      )
+                    }
+                    required
+                  >
+                    <option value="">Select batch</option>
+
+                    {(selectedTypeObj?.batches || []).map((batch) => {
+                      const formatted = formatBatchLabel(batch);
+                      return (
                         <option
-                          key={t.id}
-                          value={t.name}
+                          key={batch}
+                          value={formatted}
                         >
-                          {t.name}
+                          {formatted}
                         </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  {(form.student.scholarshipType || "").toUpperCase() === "OTHERS" && (
-                    <label className="field">
-                      <span>
-                        Specify Other Scholarship <em className="req">*</em>
-                      </span>
-                      <input
-                        type="text"
-                        placeholder="Enter your scholarship program"
-                        value={form.student.scholarshipTypeOther}
-                        onChange={(e) =>
-                          updateField(
-                            "student",
-                            "scholarshipTypeOther",
-                            e.target.value
-                          )
-                        }
-                        required
-                      />
-                    </label>
-                  )}
-
-                  {showBatchDropdown && (
-                    <label className="field">
-                      <span>
-                        Batch <em className="req">*</em>
-                      </span>
-                      <select
-                        value={form.student.batch}
-                        onChange={(e) =>
-                          updateField(
-                            "student",
-                            "batch",
-                            e.target.value
-                          )
-                        }
-                        required
-                      >
-                        <option value="">Select batch</option>
-
-                        {(selectedTypeObj?.batches || []).map((batch) => {
-                          const formatted = formatBatchLabel(batch);
-                          return (
-                            <option
-                              key={batch}
-                              value={formatted}
-                            >
-                              {formatted}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    </label>
-                  )}
-                </>
+                      );
+                    })}
+                  </select>
+                </label>
               )}
             </div>
           </section>

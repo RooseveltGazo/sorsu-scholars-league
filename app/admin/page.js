@@ -31,7 +31,25 @@ import {
 
 import { INITIAL_TYPES } from "@/lib/constants";
 import { jsPDF } from "jspdf";
+import emailjs from "@emailjs/browser";
 import logo from "../../src/images/logo.png";
+import sorsuLogo from "../../src/images/sorsu.png";
+import phpLogo from "../../src/images/php.png";
+
+// Dalawang authorized Admin Gmail accounts (inilabas sa component para hindi mag-loop ang useEffect)
+const ADMIN_EMAILS = Array.from(
+  new Set([
+    "roosevelt.gazo@sorsu.edu.ph",
+    "scholarship_bc@sorsu.edu.ph",
+    ...(process.env.NEXT_PUBLIC_ADMIN_EMAIL || "")
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean)
+  ])
+);
+
+const isAdminEmail = (email) =>
+  !!email && ADMIN_EMAILS.includes(email.trim().toLowerCase());
 
 export default function Admin() {
   const router = useRouter();
@@ -58,6 +76,9 @@ export default function Admin() {
 
   // Mobile sidebar drawer toggle
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Gender Report toggle on dashboard
+  const [showGenderReport, setShowGenderReport] = useState(true);
 
   // State para sa View Record Modal
   const [viewingScholar, setViewingScholar] = useState(null);
@@ -92,10 +113,6 @@ export default function Admin() {
   });
   const [crudBusy, setCrudBusy] = useState(false);
   const [crudFeedback, setCrudFeedback] = useState({ type: "", text: "" });
-
-  const adminEmail = (
-    process.env.NEXT_PUBLIC_ADMIN_EMAIL || "roosevelt.gazo@sorsu.edu.ph"
-  ).toLowerCase();
 
   // Helper: Normalize Batch label so "1.1" or "Batch 1.1" always becomes "Batch 1.1"
   function formatBatchLabel(rawBatch) {
@@ -133,6 +150,14 @@ export default function Admin() {
       }
     }
     return fallback;
+  }
+
+  // Helper: Normalize Sex strictly to "FEMALE", "MALE", or ""
+  function normalizeSex(rawSex) {
+    const val = String(rawSex || "").trim().toLowerCase();
+    if (val === "female" || val === "f") return "FEMALE";
+    if (val === "male" || val === "m") return "MALE";
+    return "";
   }
 
   // Helper: Format Full Name in (Last Name, First Name Ext. Name, Middle Name)
@@ -190,6 +215,7 @@ export default function Admin() {
   }
 
   // Helper: Check if a checkbox option matches stored value
+  // Fixes "female" matching "male" by doing exact checks for gender values
   function isOptionChecked(rawValue, targets = []) {
     if (rawValue === undefined || rawValue === null) return false;
     if (typeof rawValue === "boolean") {
@@ -207,7 +233,12 @@ export default function Admin() {
 
     return targets.some((target) => {
       const t = normalize(target);
-      return list.some((item) => item === t || item.includes(t));
+      return list.some((item) => {
+        if (t === "male" || t === "female") {
+          return item === t;
+        }
+        return item === t || item.includes(t);
+      });
     });
   }
 
@@ -228,6 +259,7 @@ export default function Admin() {
     }
 
     const pSex = pickVal(p, ["sex", "gender"], "");
+    const normalizedGender = normalizeSex(pSex);
     const pBirthday = formatBirthday(
       pickVal(p, ["birthday", "birthDate", "dateOfBirth"], "—")
     );
@@ -352,8 +384,8 @@ export default function Admin() {
           num: "2.",
           label: "Sex",
           options: [
-            { label: "Female", checked: isOptionChecked(pSex, ["female"]) },
-            { label: "Male", checked: isOptionChecked(pSex, ["male"]) }
+            { label: "Female", checked: normalizedGender === "FEMALE" },
+            { label: "Male", checked: normalizedGender === "MALE" }
           ]
         },
         { num: "3.", label: "Birthday (dd/mm/yyyy)", value: pBirthday },
@@ -406,7 +438,7 @@ export default function Admin() {
         { num: "4.", label: "DSWD Household No. (4P's)", value: dswdHouseholdNo },
         {
           num: "5.",
-          label: "Household Per Capita Income (yearly)",
+          label: "Household Per Capital Income (yearly)",
           value: perCapitaIncome
         }
       ],
@@ -475,6 +507,58 @@ export default function Admin() {
     );
   }
 
+  // =========================================================================
+  // AUTOMATIC GMAIL NOTIFICATION VIA EMAILJS (STATIC FIREBASE HOSTING)
+  // =========================================================================
+  async function sendScholarEmailNotification(scholar, status, revisionNote = "") {
+    const recipientEmail = (
+      scholar?.email ||
+      scholar?.personal?.email ||
+      scholar?.personal?.emailAddress ||
+      ""
+    ).trim();
+
+    if (!recipientEmail || !recipientEmail.includes("@")) {
+      console.warn("No valid Gmail/email address found for scholar notification.");
+      return;
+    }
+
+    const fullName = getFullName(scholar?.personal);
+    const scholarshipType = scholar?.student?.scholarshipType || "Scholarship";
+    const isOthers = scholarshipType.toUpperCase() === "OTHERS";
+    const batchText =
+      !isOthers && scholar?.student?.batch
+        ? ` (${formatBatchLabel(scholar.student.batch)})`
+        : "";
+
+    const isAccepted = status === "ACCEPTED";
+
+    const subject = isAccepted
+      ? `[SorSU-BC Scholar's League] Application Accepted - ${scholarshipType}${batchText}`
+      : `[SorSU-BC Scholar's League] Action Required: Application for Revision`;
+
+    const messageBody = isAccepted
+      ? `Congratulations! Your scholar profile application for ${scholarshipType}${batchText} at Sorsogon State University - Bulan Campus has been ACCEPTED by the administrator. Your official record is now verified and filed in our system.`
+      : `Your scholar profile application for ${scholarshipType}${batchText} has been marked as FOR REVISION.\n\nAdministrator's Revision Note: "${revisionNote}"\n\nPlease log in to your account in the Scholar's League portal, apply the requested corrections, and resubmit your profile.`;
+
+    try {
+      await emailjs.send(
+        "service_yqxia9l",
+        "template_0u1wgde",
+        {
+          to_email: recipientEmail,
+          to_name: fullName,
+          subject: subject,
+          message: messageBody
+        },
+        "dyjN_t4cLy8FRDfaM"
+      );
+      console.log("EmailJS Gmail notification sent successfully to:", recipientEmail);
+    } catch (mailError) {
+      console.error("Failed to send EmailJS Gmail notification:", mailError);
+    }
+  }
+
   // Ensure initial scholarshipTypes exist in Firestore so CRUD works immediately
   async function seedInitialTypesIfNeeded() {
     try {
@@ -507,7 +591,7 @@ export default function Admin() {
     let unsubApps = null;
 
     const unsubAuth = onAuthStateChanged(auth, async (u) => {
-      if (u && u.email?.toLowerCase() === adminEmail) {
+      if (u && isAdminEmail(u.email)) {
         setUser(u);
         setLoadingData(true);
 
@@ -568,7 +652,7 @@ export default function Admin() {
       if (unsubTypes) unsubTypes();
       if (unsubApps) unsubApps();
     };
-  }, [adminEmail]);
+  }, []);
 
   async function load() {
     try {
@@ -934,7 +1018,7 @@ export default function Admin() {
 
       const result = await signInWithPopup(auth, googleProvider);
 
-      if (result.user.email?.toLowerCase() !== adminEmail) {
+      if (!isAdminEmail(result.user.email)) {
         await signOut(auth);
         setErr("This Google account is not authorized as administrator.");
       }
@@ -968,6 +1052,9 @@ export default function Admin() {
         reviewedAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
+
+      // Automatically trigger Gmail notification for ACCEPTED or FOR REVISION
+      await sendScholarEmailNotification(r, status, revisionNote);
 
       if (viewingScholar?.id === r.id) {
         setViewingScholar((prev) => ({
@@ -1025,6 +1112,9 @@ export default function Admin() {
         reviewedAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
+
+      // Automatically trigger Gmail notification with the revision note
+      await sendScholarEmailNotification(target, "FOR REVISION", cleanedNote);
 
       if (viewingScholar?.id === target.id) {
         setViewingScholar((prev) => ({
@@ -1113,118 +1203,500 @@ export default function Admin() {
     }
   }
 
-  function pdf(r) {
-    const d = new jsPDF();
-    let y = 15;
+  // Helper: Convert Next.js imported static image asset to DataURL for jsPDF
+  function loadImageDataUrl(imgAsset) {
+    return new Promise((resolve) => {
+      const src = typeof imgAsset === "string" ? imgAsset : imgAsset?.src;
+      if (!src) {
+        resolve(null);
+        return;
+      }
+      const img = new window.Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = img.naturalWidth || img.width;
+          canvas.height = img.naturalHeight || img.height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0);
+          resolve({
+            dataUrl: canvas.toDataURL("image/png"),
+            width: canvas.width,
+            height: canvas.height
+          });
+        } catch (err) {
+          console.error("Canvas conversion error:", err);
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
+  async function pdf(r) {
+    const d = new jsPDF({ unit: "mm", format: "a4" });
+    const pageWidth = 210;
+    const margin = 14;
+    const contentWidth = pageWidth - margin * 2;
+    let y = 12;
 
     const fullName = getFullName(r.personal);
+    const p = r.personal || {};
+    const f = r.family || {};
     const formData = getStructuredFormData(r);
+    const cleanVal = (val) => (val && val !== "—" ? String(val).trim() : "");
 
-    // Official Sorsogon State University Header
+    // Load SorSU Logo (left) & Bagong Pilipinas Logo (right)
+    const [sorsuImg, phpImg] = await Promise.all([
+      loadImageDataUrl(sorsuLogo),
+      loadImageDataUrl(phpLogo)
+    ]);
+
+    if (sorsuImg?.dataUrl) {
+      d.addImage(sorsuImg.dataUrl, "PNG", margin + 4, y, 21, 21);
+    }
+
+    if (phpImg?.dataUrl) {
+      const aspect =
+        phpImg.width && phpImg.height ? phpImg.width / phpImg.height : 1;
+      const h = 21;
+      const w = Math.min(30, h * aspect);
+      d.addImage(phpImg.dataUrl, "PNG", pageWidth - margin - w - 2, y, w, h);
+    }
+
+    // Official Sorsogon State University Header (Aligned with Scholars-Personal-Data.pdf)
+    d.setTextColor(20, 20, 20);
     d.setFont("helvetica", "normal");
     d.setFontSize(8.5);
-    d.text("Republic of the Philippines", 105, y, { align: "center" });
-    y += 4.5;
+    d.text("Republic of the Philippines", 105, y + 3.5, { align: "center" });
+
     d.setFont("helvetica", "bold");
     d.setFontSize(11);
-    d.text("SORSOGON STATE UNIVERSITY", 105, y, { align: "center" });
-    y += 4.2;
+    d.text("Sorsogon State University", 105, y + 8, { align: "center" });
+
     d.setFont("helvetica", "normal");
     d.setFontSize(8.5);
-    d.text("Office of the Student Development and Services", 105, y, { align: "center" });
-    y += 4;
-    d.text("SCHOLARSHIP AND FINANCIAL ASSISTANCE SERVICES UNIT — Bulan Campus", 105, y, { align: "center" });
-    y += 4;
-    d.text("Zone-8, Bulan, Sorsogon | Tel. No.: (056) 311-98-00 | Email Address: scholarship_bc@sorsu.edu.ph", 105, y, { align: "center" });
-
-    y += 6;
-    d.setDrawColor(90, 10, 20);
-    d.setLineWidth(0.7);
-    d.line(15, y, 195, y);
-    y += 6.5;
+    d.text("Office of the Student Development and Services", 105, y + 12, {
+      align: "center"
+    });
 
     d.setFont("helvetica", "bold");
-    d.setFontSize(13);
-    d.text("SCHOLAR'S PERSONAL DATA", 105, y, { align: "center" });
-    y += 4.5;
-    d.setFont("helvetica", "normal");
-    d.setFontSize(8);
+    d.setFontSize(8.5);
     d.text(
-      "Directions: Fill-up by putting a check mark ( / ) on the appropriate box by writing the needed information. Please write legibly.",
+      "SCHOLARSHIP AND FINANCIAL ASSISTANCE SERVICES UNIT",
       105,
-      y,
+      y + 16,
       { align: "center" }
     );
-    y += 7;
 
-    const sections = [
-      ["I. PERSONAL INFORMATION", formData.personal],
-      ["II. FAMILY INFORMATION", formData.family],
-      ["III. STUDENT INFORMATION", formData.student]
-    ];
+    d.setFont("helvetica", "normal");
+    d.setFontSize(8);
+    d.text("Bulan Campus", 105, y + 19.8, { align: "center" });
+    d.text("Zone-8, Bulan, Sorsogon", 105, y + 23.3, { align: "center" });
+    d.text(
+      "Tel. No.: (056) 311-98-00; Email Address: scholarship_bc@sorsu.edu.ph",
+      105,
+      y + 26.8,
+      { align: "center" }
+    );
 
-    for (const [title, items] of sections) {
-      if (y > 265) {
-        d.addPage();
-        y = 18;
-      }
+    y += 30.5;
+    d.setDrawColor(90, 10, 20);
+    d.setLineWidth(0.7);
+    d.line(margin, y, pageWidth - margin, y);
+    y += 6.5;
 
+    // Document Title
+    d.setFont("helvetica", "bold");
+    d.setFontSize(13.5);
+    d.text("SCHOLAR'S PERSONAL DATA", 105, y, { align: "center" });
+    y += 4.8;
+
+    // Directions line with vector checkmark (avoids broken Unicode glyph in jsPDF helvetica)
+    d.setFont("helvetica", "normal");
+    d.setFontSize(7.8);
+    const dirPrefix = "Directions: Fill-up by putting a check mark (";
+    const dirSpace = "   ";
+    const dirSuffix =
+      ") on the appropriate box by writing the needed information. Please write legibly.";
+    const dirFull = `${dirPrefix}${dirSpace}${dirSuffix}`;
+    const dirW = d.getTextWidth(dirFull);
+    const dirX = Math.max(margin, (pageWidth - dirW) / 2);
+    d.text(dirFull, dirX, y);
+
+    const dirCheckX =
+      dirX + d.getTextWidth(dirPrefix) + d.getTextWidth(dirSpace) / 2;
+    d.setDrawColor(20, 20, 20);
+    d.setLineWidth(0.35);
+    d.line(dirCheckX - 1.0, y - 0.9, dirCheckX - 0.3, y - 0.2);
+    d.line(dirCheckX - 0.3, y - 0.2, dirCheckX + 1.0, y - 2.0);
+    y += 6.5;
+
+    // Helper: Draw Section Banner
+    const drawSectionBanner = (title) => {
       d.setFillColor(90, 10, 20);
-      d.rect(15, y - 4.5, 180, 6.5, "F");
+      d.rect(margin, y - 4.5, contentWidth, 6.5, "F");
       d.setTextColor(255, 255, 255);
       d.setFont("helvetica", "bold");
       d.setFontSize(9.5);
-      d.text(title, 18, y);
+      d.text(title, margin + 2.5, y);
       d.setTextColor(20, 20, 20);
-
       y += 6.5;
+    };
+
+    // Helper: Draw Auto-Fitted Single-Line Text (prevents clipping/overflow)
+    const drawFitText = (
+      text,
+      xPos,
+      yPos,
+      maxWidth,
+      baseSize = 8.8,
+      minSize = 6.5
+    ) => {
+      const str = cleanVal(text);
+      if (!str) return;
       d.setFont("helvetica", "normal");
-      d.setFontSize(9);
+      let size = baseSize;
+      d.setFontSize(size);
+      while (size > minSize && d.getTextWidth(str) > maxWidth) {
+        size = Number((size - 0.3).toFixed(1));
+        d.setFontSize(size);
+      }
+      const clipped = d.splitTextToSize(str, Math.max(10, maxWidth))[0] || "";
+      d.text(clipped, xPos, yPos);
+    };
 
-      items.forEach((item) => {
-        const formattedVal = item.options
-          ? item.options.map((opt) => `[${opt.checked ? "✓" : "  "}] ${opt.label}`).join("    ")
-          : item.value || "—";
+    // Helper: Draw Checkbox with Crisp Vector Checkmark
+    const drawCheckbox = (x, boxY, checked, label) => {
+      d.setDrawColor(40, 40, 40);
+      d.setLineWidth(0.35);
+      d.rect(x, boxY - 3.1, 3.5, 3.5);
+      if (checked) {
+        d.setDrawColor(20, 20, 20);
+        d.setLineWidth(0.55);
+        d.line(x + 0.65, boxY - 1.35, x + 1.45, boxY - 0.35);
+        d.line(x + 1.45, boxY - 0.35, x + 2.95, boxY - 2.45);
+        d.setLineWidth(0.35);
+      }
+      d.setFont("helvetica", "normal");
+      d.setFontSize(8.8);
+      d.setTextColor(20, 20, 20);
+      d.text(label, x + 5, boxY);
+    };
 
-        const line = `${item.num} ${item.label}: ${formattedVal}`;
-        const lines = d.splitTextToSize(line, 175);
+    // Helper: Draw Underlined Labeled Field
+    const drawFieldLine = (label, value, xStart, width) => {
+      d.setFont("helvetica", "bold");
+      d.setFontSize(8.8);
+      d.setTextColor(20, 20, 20);
+      d.text(label, xStart, y);
+      const labelW = d.getTextWidth(label) + 2;
+      const valX = xStart + labelW;
+      const lineEnd = xStart + width;
+      const availW = Math.max(12, lineEnd - valX - 2);
 
-        if (y + lines.length * 4.8 > 275) {
-          d.addPage();
-          y = 18;
-        }
+      drawFitText(value, valX + 1, y, availW, 8.8, 6.5);
 
-        d.text(lines, 18, y);
-        y += lines.length * 4.8;
-      });
+      d.setDrawColor(90, 90, 90);
+      d.setLineWidth(0.25);
+      d.line(valX, y + 1, lineEnd, y + 1);
+    };
 
-      y += 3.5;
-    }
+    // Helper: Draw Multi-Column Row or Full-Width Fallback Row (for Name & Address)
+    const drawColumnsOrFull = (
+      label,
+      cols,
+      fallbackValue,
+      fallbackSubLabel,
+      lineStartX
+    ) => {
+      d.setFont("helvetica", "bold");
+      d.setFontSize(8.8);
+      d.setTextColor(20, 20, 20);
+      d.text(label, margin + 2, y);
 
-    if (y > 250) {
-      d.addPage();
-      y = 22;
-    } else {
-      y += 4;
-    }
+      const hasSplitParts = cols.some((col) => cleanVal(col.val) !== "");
 
+      if (hasSplitParts) {
+        cols.forEach((col) => {
+          drawFitText(col.val, col.x + 1, y, col.w - 2, 8.6, 6.4);
+          d.setDrawColor(90, 90, 90);
+          d.setLineWidth(0.25);
+          d.line(col.x, y + 1, col.x + col.w, y + 1);
+
+          d.setFont("helvetica", "normal");
+          d.setFontSize(6.8);
+          d.setTextColor(90, 90, 90);
+          d.text(col.sub, col.x + col.w / 2, y + 4, { align: "center" });
+          d.setTextColor(20, 20, 20);
+        });
+      } else {
+        const lineEnd = pageWidth - margin;
+        const lineW = lineEnd - lineStartX;
+        drawFitText(fallbackValue, lineStartX + 1, y, lineW - 2, 8.8, 6.5);
+        d.setDrawColor(90, 90, 90);
+        d.setLineWidth(0.25);
+        d.line(lineStartX, y + 1, lineEnd, y + 1);
+
+        d.setFont("helvetica", "normal");
+        d.setFontSize(6.8);
+        d.setTextColor(90, 90, 90);
+        d.text(fallbackSubLabel, lineStartX + lineW / 2, y + 4, {
+          align: "center"
+        });
+        d.setTextColor(20, 20, 20);
+      }
+    };
+
+    // =========================================================================
+    // I. PERSONAL INFORMATION
+    // =========================================================================
+    drawSectionBanner("I. PERSONAL INFORMATION");
+
+    const lastName = pickVal(p, ["lastName", "surname"], "");
+    const firstName = pickVal(p, ["firstName", "givenName"], "");
+    const extName = pickVal(p, ["extensionName", "extName", "suffix"], "");
+    const middleName = pickVal(p, ["middleName"], "");
+
+    drawColumnsOrFull(
+      "Name:",
+      [
+        { x: margin + 16, w: 42, val: lastName.toUpperCase(), sub: "(LAST NAME)" },
+        {
+          x: margin + 60,
+          w: 58,
+          val: [firstName, extName].filter(Boolean).join(" ").toUpperCase(),
+          sub: "(FIRST NAME), (EXT. NAME)"
+        },
+        { x: margin + 120, w: 62, val: middleName.toUpperCase(), sub: "(MIDDLE NAME)" }
+      ],
+      cleanVal(formData.personal[0].value).toUpperCase(),
+      "(LAST NAME, FIRST NAME, EXT. NAME, MIDDLE NAME)",
+      margin + 16
+    );
+    y += 8.8;
+
+    // SEX & BIRTHDAY Row
+    const sexOptions = formData.personal[1].options;
+    d.setFont("helvetica", "bold");
+    d.setFontSize(8.8);
+    d.text("SEX:", margin + 2, y);
+    drawCheckbox(margin + 15, y, sexOptions[0].checked, "FEMALE");
+    drawCheckbox(margin + 42, y, sexOptions[1].checked, "MALE");
+
+    drawFieldLine(
+      "BIRTHDAY (dd/mm/yyyy):",
+      formData.personal[2].value,
+      margin + 78,
+      104
+    );
+    y += 6.5;
+
+    // CONTACT NO & EMAIL-ADDRESS Row
+    drawFieldLine("CONTACT NO:", formData.personal[3].value, margin + 2, 72);
+    drawFieldLine("EMAIL-ADDRESS:", formData.personal[4].value, margin + 78, 104);
+    y += 6.5;
+
+    // PERMANENT ADDRESS Row (with fallback to permanentAddress / fullAddress)
+    const streetBrgy = [
+      pickVal(p, ["streetBrgy", "street", "address"], ""),
+      pickVal(p, ["barangay"], "")
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const townCity = pickVal(p, ["townCity", "town", "city", "municipality"], "");
+    const province = pickVal(p, ["province"], "");
+
+    drawColumnsOrFull(
+      "PERMANENT ADDRESS:",
+      [
+        { x: margin + 42, w: 54, val: streetBrgy, sub: "(STREET & BRGY)" },
+        { x: margin + 98, w: 42, val: townCity, sub: "(TOWN/CITY)" },
+        { x: margin + 142, w: 40, val: province, sub: "(PROVINCE)" }
+      ],
+      cleanVal(formData.personal[5].value),
+      "(STREET & BRGY, TOWN/CITY, PROVINCE)",
+      margin + 42
+    );
+    y += 8.5;
+
+    // ZIPCODE & PWD Row
+    drawFieldLine("ZIPCODE:", formData.personal[6].value, margin + 2, 48);
+
+    const pwdOptions = formData.personal[7].options;
+    d.setFont("helvetica", "bold");
+    d.setFontSize(8.8);
+    d.text("Are you a PWD (Person with Disability)?", margin + 56, y);
+    drawCheckbox(margin + 126, y, pwdOptions[0].checked, "YES");
+    drawCheckbox(margin + 148, y, pwdOptions[1].checked, "NO");
+    y += 8;
+
+    // =========================================================================
+    // II. FAMILY INFORMATION
+    // =========================================================================
+    drawSectionBanner("II. FAMILY INFORMATION");
+
+    // FATHER'S NAME (with fallback to fatherFullName / fatherName)
+    const fLast = pickVal(f, ["fatherLastName", "fatherSurname"], "");
+    const fFirst = pickVal(f, ["fatherFirstName", "fatherGivenName"], "");
+    const fMid = pickVal(f, ["fatherMiddleName"], "");
+
+    drawColumnsOrFull(
+      "FATHER'S NAME:",
+      [
+        { x: margin + 35, w: 47, val: fLast.toUpperCase(), sub: "(LAST NAME)" },
+        { x: margin + 84, w: 49, val: fFirst.toUpperCase(), sub: "(FIRST NAME)" },
+        { x: margin + 135, w: 47, val: fMid.toUpperCase(), sub: "(MIDDLE NAME)" }
+      ],
+      cleanVal(formData.family[0].value).toUpperCase(),
+      "(LAST NAME, FIRST NAME, MIDDLE NAME)",
+      margin + 35
+    );
+    y += 8.5;
+
+    // MOTHER'S MAIDEN NAME (with fallback to motherMaidenName / motherFullName / motherName)
+    const mLast = pickVal(f, ["motherLastName", "motherSurname"], "");
+    const mFirst = pickVal(f, ["motherFirstName", "motherGivenName"], "");
+    const mMid = pickVal(f, ["motherMiddleName"], "");
+
+    drawColumnsOrFull(
+      "MOTHER'S MAIDEN NAME:",
+      [
+        { x: margin + 48, w: 43, val: mLast.toUpperCase(), sub: "(LAST NAME)" },
+        { x: margin + 93, w: 45, val: mFirst.toUpperCase(), sub: "(FIRST NAME)" },
+        { x: margin + 140, w: 42, val: mMid.toUpperCase(), sub: "(MIDDLE NAME)" }
+      ],
+      cleanVal(formData.family[1].value).toUpperCase(),
+      "(LAST NAME, FIRST NAME, MIDDLE NAME)",
+      margin + 48
+    );
+    y += 8.8;
+
+    // Family Belongs To Checkboxes (placed on clean dedicated row to prevent overlap)
+    const familyOptions = formData.family[2].options;
+    d.setFont("helvetica", "bold");
+    d.setFontSize(8.8);
+    d.text("Does your family belong to any of the following?", margin + 2, y);
+    y += 5.2;
+    drawCheckbox(margin + 6, y, familyOptions[0].checked, "4P's Beneficiaries");
+    drawCheckbox(margin + 56, y, familyOptions[1].checked, "Listahanan 2.0");
+    drawCheckbox(margin + 106, y, familyOptions[2].checked, "IP");
+    y += 6.5;
+
+    // DSWD HOUSEHOLD NO. (4P's) & HOUSEHOLD PER CAPITA INCOME (yearly)
+    drawFieldLine(
+      "DSWD HOUSEHOLD NO. (4P's):",
+      formData.family[3].value,
+      margin + 2,
+      180
+    );
+    y += 6.5;
+
+    drawFieldLine(
+      "HOUSEHOLD PER CAPITA INCOME (yearly):",
+      formData.family[4].value,
+      margin + 2,
+      180
+    );
+    y += 8;
+
+    // =========================================================================
+    // III. STUDENT INFORMATION
+    // =========================================================================
+    drawSectionBanner("III. STUDENT INFORMATION");
+
+    drawFieldLine("SCHOOL:", formData.student[0].value, margin + 2, 180);
+    y += 6.5;
+
+    drawFieldLine("COURSE:", formData.student[1].value, margin + 2, 180);
+    y += 6.5;
+
+    // YEAR LEVEL Checkboxes
+    const yearOptions = formData.student[2].options;
+    d.setFont("helvetica", "bold");
+    d.setFontSize(8.8);
+    d.text("YEAR LEVEL:", margin + 2, y);
+    drawCheckbox(margin + 32, y, yearOptions[0].checked, "1st");
+    drawCheckbox(margin + 54, y, yearOptions[1].checked, "2nd");
+    drawCheckbox(margin + 76, y, yearOptions[2].checked, "3rd");
+    drawCheckbox(margin + 98, y, yearOptions[3].checked, "4th");
+    drawCheckbox(margin + 120, y, yearOptions[4].checked, "5th");
+    y += 6.5;
+
+    // LEARNER'S REFERENCE NO. & STUDENT ID NO
+    drawFieldLine(
+      "LEARNER'S REFERENCE NO.:",
+      formData.student[3].value,
+      margin + 2,
+      94
+    );
+    drawFieldLine("STUDENT ID NO:", formData.student[4].value, margin + 100, 82);
+    y += 6.5;
+
+    // Type of Student Checkboxes
+    const studentTypeOptions = formData.student[5].options;
+    d.setFont("helvetica", "bold");
+    d.setFontSize(8.8);
+    d.text("Type of Student:", margin + 2, y);
+    drawCheckbox(margin + 36, y, studentTypeOptions[0].checked, "New");
+    drawCheckbox(
+      margin + 60,
+      y,
+      studentTypeOptions[1].checked,
+      "Old/Continuing"
+    );
+    drawCheckbox(
+      margin + 102,
+      y,
+      studentTypeOptions[2].checked,
+      "Returnee/Transferee"
+    );
+    y += 6.5;
+
+    // Scholarship Recipient & Grant Type
+    const recipientOptions = formData.student[6].options;
+    d.setFont("helvetica", "bold");
+    d.setFontSize(8.8);
+    d.text("Are you a recipient of any scholarship?", margin + 2, y);
+    drawCheckbox(margin + 74, y, recipientOptions[0].checked, "Yes");
+    drawCheckbox(margin + 96, y, recipientOptions[1].checked, "No");
+    y += 6.5;
+
+    drawFieldLine(
+      "Please indicate type of scholarship grant:",
+      formData.student[7].value,
+      margin + 2,
+      180
+    );
+    y += 10;
+
+    // Certification & Signature Footer
     d.setFont("helvetica", "italic");
-    d.setFontSize(8.5);
-    d.text("I hereby certify as to the correctness of the information provided.", 18, y);
-    y += 12;
+    d.setFontSize(8.8);
+    d.text(
+      "I hereby certify as to the correctness of the information provided.",
+      margin + 2,
+      y
+    );
+    y += 13;
 
     d.setFont("helvetica", "bold");
-    d.setFontSize(9);
-    d.text(formData.printedName, 61, y - 1.5, { align: "center" });
-    d.text(formData.submittedDate, 160, y - 1.5, { align: "center" });
+    d.setFontSize(9.5);
+    d.text(cleanVal(formData.printedName), 62, y - 1.5, { align: "center" });
+    d.text(cleanVal(formData.submittedDate), 162, y - 1.5, { align: "center" });
+
+    d.setDrawColor(40, 40, 40);
+    d.setLineWidth(0.35);
+    d.line(margin + 4, y, 108, y);
+    d.line(130, y, pageWidth - margin - 4, y);
+    y += 4.2;
 
     d.setFont("helvetica", "normal");
-    d.line(18, y, 105, y);
-    d.line(130, y, 190, y);
-    y += 4;
-    d.setFontSize(8);
-    d.text("Signature Over Printed Name of Scholar", 32, y);
-    d.text("Date", 156, y);
+    d.setFontSize(8.2);
+    d.text("Signature Over Printed Name of Scholar", 62, y, { align: "center" });
+    d.text("Date", 162, y, { align: "center" });
 
     const safeName = fullName
       .replace(/[<>:"/\\|?*]/g, "")
@@ -1233,20 +1705,41 @@ export default function Admin() {
     d.save(`${safeName}_Profile.pdf`);
   }
 
-  // Bilang ng mga scholars
+  // Bilang ng mga scholars + Gender Report (Overall, Per Type, Per Batch)
   const stats = useMemo(() => {
     const accepted = rows.filter((r) => r.status === "ACCEPTED");
     const byType = {};
     const byTypeAndBatch = {};
+    const genderByType = {};
+    const genderByTypeAndBatch = {};
+
+    let overallFemale = 0;
+    let overallMale = 0;
+    let allRecordsFemale = 0;
+    let allRecordsMale = 0;
+
+    rows.forEach((r) => {
+      const g = normalizeSex(pickVal(r.personal, ["sex", "gender"], ""));
+      if (g === "FEMALE") allRecordsFemale += 1;
+      if (g === "MALE") allRecordsMale += 1;
+    });
 
     types.forEach((t) => {
       const typeKey = (t.name || "").toUpperCase();
       byType[typeKey] = 0;
       byTypeAndBatch[typeKey] = {};
+      genderByType[typeKey] = { female: 0, male: 0, total: 0 };
+      genderByTypeAndBatch[typeKey] = {};
+
       if (typeUsesBatches(t)) {
         (t.batches || []).forEach((b) => {
           const normalizedBatch = formatBatchLabel(b);
           byTypeAndBatch[typeKey][normalizedBatch] = 0;
+          genderByTypeAndBatch[typeKey][normalizedBatch] = {
+            female: 0,
+            male: 0,
+            total: 0
+          };
         });
       }
     });
@@ -1254,6 +1747,10 @@ export default function Admin() {
     accepted.forEach((r) => {
       const typeKey = (r.student?.scholarshipType || "").toUpperCase();
       const batchKey = formatBatchLabel(r.student?.batch);
+      const gender = normalizeSex(pickVal(r.personal, ["sex", "gender"], ""));
+
+      if (gender === "FEMALE") overallFemale += 1;
+      if (gender === "MALE") overallMale += 1;
 
       if (byType[typeKey] !== undefined) {
         byType[typeKey] += 1;
@@ -1261,9 +1758,33 @@ export default function Admin() {
         byType[typeKey] = 1;
       }
 
+      if (typeKey) {
+        if (!genderByType[typeKey]) {
+          genderByType[typeKey] = { female: 0, male: 0, total: 0 };
+        }
+        genderByType[typeKey].total += 1;
+        if (gender === "FEMALE") genderByType[typeKey].female += 1;
+        if (gender === "MALE") genderByType[typeKey].male += 1;
+      }
+
       if (typeKey !== "OTHERS" && byTypeAndBatch[typeKey] && batchKey) {
         byTypeAndBatch[typeKey][batchKey] =
           (byTypeAndBatch[typeKey][batchKey] || 0) + 1;
+
+        if (!genderByTypeAndBatch[typeKey][batchKey]) {
+          genderByTypeAndBatch[typeKey][batchKey] = {
+            female: 0,
+            male: 0,
+            total: 0
+          };
+        }
+        genderByTypeAndBatch[typeKey][batchKey].total += 1;
+        if (gender === "FEMALE") {
+          genderByTypeAndBatch[typeKey][batchKey].female += 1;
+        }
+        if (gender === "MALE") {
+          genderByTypeAndBatch[typeKey][batchKey].male += 1;
+        }
       }
     });
 
@@ -1272,8 +1793,14 @@ export default function Admin() {
       totalAccepted: accepted.length,
       pendingCount: rows.filter((r) => r.status === "PENDING").length,
       revisionCount: rows.filter((r) => r.status === "FOR REVISION").length,
+      overallFemale,
+      overallMale,
+      allRecordsFemale,
+      allRecordsMale,
       byType,
-      byTypeAndBatch
+      byTypeAndBatch,
+      genderByType,
+      genderByTypeAndBatch
     };
   }, [rows, types]);
 
@@ -1287,46 +1814,57 @@ export default function Admin() {
     );
   }, [types, selectedFolder]);
 
-  // Filter logic para sa table
-  const visible = rows.filter((r) => {
-    const fullName = getFullName(r.personal);
-    const batchLabel = formatBatchLabel(r.student?.batch);
+  // Filter + A-Z Alphabetical Sort logic para sa table
+  const visible = useMemo(() => {
+    const filtered = rows.filter((r) => {
+      const fullName = getFullName(r.personal);
+      const batchLabel = formatBatchLabel(r.student?.batch);
+      const sexLabel = normalizeSex(pickVal(r.personal, ["sex", "gender"], ""));
 
-    const searchableText = `
-      ${fullName}
-      ${r.personal?.extensionName || ""}
-      ${r.email || ""}
-      ${r.personal?.email || ""}
-      ${r.personal?.contactNumber || ""}
-      ${r.student?.scholarshipType || ""}
-      ${r.student?.scholarshipTypeOther || ""}
-      ${r.student?.batch || ""}
-      ${batchLabel}
-    `.toLowerCase();
+      const searchableText = `
+        ${fullName}
+        ${r.personal?.extensionName || ""}
+        ${sexLabel}
+        ${r.email || ""}
+        ${r.personal?.email || ""}
+        ${r.personal?.contactNumber || ""}
+        ${r.student?.scholarshipType || ""}
+        ${r.student?.scholarshipTypeOther || ""}
+        ${r.student?.batch || ""}
+        ${batchLabel}
+      `.toLowerCase();
 
-    const matchesSearch = searchableText.includes(search.toLowerCase());
-    if (!matchesSearch) return false;
+      const matchesSearch = searchableText.includes(search.toLowerCase());
+      if (!matchesSearch) return false;
 
-    if (section === "FOLDER") {
-      const isAccepted = r.status === "ACCEPTED";
-      const folderUpper = (selectedFolder || "").toUpperCase();
-      const matchesType =
-        (r.student?.scholarshipType || "").toUpperCase() === folderUpper;
+      if (section === "FOLDER") {
+        const isAccepted = r.status === "ACCEPTED";
+        const folderUpper = (selectedFolder || "").toUpperCase();
+        const matchesType =
+          (r.student?.scholarshipType || "").toUpperCase() === folderUpper;
 
-      // OTHERS saves directly without batch filtering
-      if (folderUpper === "OTHERS" || !typeUsesBatches(activeTypeObj)) {
-        return isAccepted && matchesType;
+        // OTHERS saves directly without batch filtering
+        if (folderUpper === "OTHERS" || !typeUsesBatches(activeTypeObj)) {
+          return isAccepted && matchesType;
+        }
+
+        const matchesBatch = selectedBatch
+          ? formatBatchLabel(r.student?.batch) === formatBatchLabel(selectedBatch)
+          : true;
+
+        return isAccepted && matchesType && matchesBatch;
       }
 
-      const matchesBatch = selectedBatch
-        ? formatBatchLabel(r.student?.batch) === formatBatchLabel(selectedBatch)
-        : true;
+      return r.status === section;
+    });
 
-      return isAccepted && matchesType && matchesBatch;
-    }
-
-    return r.status === section;
-  });
+    // Strict A-Z Alphabetical sorting by Scholar Name
+    return [...filtered].sort((a, b) => {
+      const nameA = `${getFullName(a.personal)} ${a.personal?.extensionName || ""}`.trim();
+      const nameB = `${getFullName(b.personal)} ${b.personal?.extensionName || ""}`.trim();
+      return nameA.localeCompare(nameB, undefined, { sensitivity: "base" });
+    });
+  }, [rows, search, section, selectedFolder, selectedBatch, activeTypeObj]);
 
   function openFolder(typeName, batch = null) {
     const upper = (typeName || "").toUpperCase();
@@ -1375,7 +1913,7 @@ export default function Admin() {
           {err && <p className="sl-error-box">{err}</p>}
 
           <a href="/" className="sl-back-link">
-            ← Back to landing page
+            Back to landing page
           </a>
         </section>
       </main>
@@ -1410,7 +1948,7 @@ export default function Admin() {
               />
             </div>
             <div>
-              <div className="sl-brand-title">SCHOLAR’S LEAGUE</div>
+              <div className="sl-brand-title">SCHOLARS' LEAGUE</div>
               <div className="sl-brand-sub">Scholar Profiling Admin</div>
             </div>
           </div>
@@ -1549,7 +2087,7 @@ export default function Admin() {
                           toggleFolderExpand(typeKey);
                         }}
                       >
-                        {isExpanded ? "▾" : "▸"}
+                        {isExpanded ? "−" : "+"}
                       </span>
                     ) : (
                       <span className="sl-folder-direct-icon">📁</span>
@@ -1614,12 +2152,18 @@ export default function Admin() {
               </div>
               <div className="sl-stat-value">{stats.totalAccepted}</div>
               <div className="sl-stat-foot">
-                Total Records: {stats.totalAllRecords}
+                Female: <strong>{stats.overallFemale}</strong> · Male:{" "}
+                <strong>{stats.overallMale}</strong> (All Records:{" "}
+                {stats.totalAllRecords})
               </div>
             </div>
 
             {types.map((t) => {
               const typeKey = (t.name || "").toUpperCase();
+              const gType = stats.genderByType[typeKey] || {
+                female: 0,
+                male: 0
+              };
               return (
                 <div
                   key={t.id}
@@ -1633,13 +2177,153 @@ export default function Admin() {
                     {stats.byType[typeKey] || 0}
                   </div>
                   <div className="sl-stat-foot">
-                    {typeKey === "OTHERS" || !typeUsesBatches(t)
-                      ? "Direct folder (no batch)"
-                      : "Tap to open folder"}
+                    Female: <strong>{gType.female}</strong> · Male:{" "}
+                    <strong>{gType.male}</strong>
                   </div>
                 </div>
               );
             })}
+          </div>
+
+          {/* =================================================================
+              DEMOGRAPHIC ANALYTICS REPORT (MATCHED TO SORSU MAROON & GOLD UI)
+             ================================================================= */}
+          <div className="sl-demo-card">
+            <div className="sl-demo-header">
+              <div>
+                <span className="sl-demo-eyebrow">
+                  DEMOGRAPHIC ANALYTICS REPORT
+                </span>
+                <h2 className="sl-demo-title">
+                  Scholar Gender Summary (Overall, Per Type &amp; Per Batch)
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                className="sl-btn sl-btn-maroon-outline sm"
+                onClick={() => setShowGenderReport((prev) => !prev)}
+              >
+                {showGenderReport ? "Hide Report" : "Show Report"}
+              </button>
+            </div>
+
+            {showGenderReport && (
+              <div className="sl-demo-body">
+                {/* OVERALL GENDER SUMMARY BOXES */}
+                <div className="sl-demo-kpi-grid">
+                  <div className="sl-demo-kpi-box female">
+                    <div className="sl-demo-kpi-label">
+                      OVERALL FEMALE (ACCEPTED)
+                    </div>
+                    <div className="sl-demo-kpi-value">
+                      {stats.overallFemale}
+                    </div>
+                    <div className="sl-demo-kpi-sub">
+                      All submitted records: {stats.allRecordsFemale}
+                    </div>
+                  </div>
+
+                  <div className="sl-demo-kpi-box male">
+                    <div className="sl-demo-kpi-label">
+                      OVERALL MALE (ACCEPTED)
+                    </div>
+                    <div className="sl-demo-kpi-value">
+                      {stats.overallMale}
+                    </div>
+                    <div className="sl-demo-kpi-sub">
+                      All submitted records: {stats.allRecordsMale}
+                    </div>
+                  </div>
+
+                  <div className="sl-demo-kpi-box total">
+                    <div className="sl-demo-kpi-label">
+                      TOTAL VERIFIED SCHOLARS
+                    </div>
+                    <div className="sl-demo-kpi-value">
+                      {stats.totalAccepted}
+                    </div>
+                    <div className="sl-demo-kpi-sub">
+                      Total records in system: {stats.totalAllRecords}
+                    </div>
+                  </div>
+                </div>
+
+                {/* PER TYPE & PER BATCH BREAKDOWN TABLE */}
+                <div className="sl-demo-table-wrap">
+                  <table className="sl-demo-table">
+                    <thead>
+                      <tr>
+                        <th>Scholarship Type / Batch</th>
+                        <th className="num">Female</th>
+                        <th className="num">Male</th>
+                        <th className="num">Total Accepted</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {types.map((t) => {
+                        const typeKey = (t.name || "").toUpperCase();
+                        const gType = stats.genderByType[typeKey] || {
+                          female: 0,
+                          male: 0,
+                          total: 0
+                        };
+                        const batchMap =
+                          stats.genderByTypeAndBatch[typeKey] || {};
+                        const batchKeys = Object.keys(batchMap);
+                        const hasBatches =
+                          typeKey !== "OTHERS" &&
+                          typeUsesBatches(t) &&
+                          batchKeys.length > 0;
+
+                        return (
+                          <>
+                            <tr
+                              key={t.id}
+                              onClick={() => openFolder(t.name, null)}
+                              className="sl-demo-row-type"
+                            >
+                              <td>
+                                <span className="sl-demo-type-badge">
+                                  {typeKey}
+                                </span>
+                              </td>
+                              <td className="num female">{gType.female}</td>
+                              <td className="num male">{gType.male}</td>
+                              <td className="num total">{gType.total}</td>
+                            </tr>
+
+                            {hasBatches &&
+                              batchKeys.map((bLabel) => {
+                                const gb = batchMap[bLabel] || {
+                                  female: 0,
+                                  male: 0,
+                                  total: 0
+                                };
+                                return (
+                                  <tr
+                                    key={`${t.id}-${bLabel}`}
+                                    onClick={() => openFolder(t.name, bLabel)}
+                                    className="sl-demo-row-batch"
+                                  >
+                                    <td className="sl-demo-batch-cell">
+                                      <span className="sl-demo-batch-dot" />
+                                      <span>{bLabel}</span>
+                                    </td>
+                                    <td className="num female">{gb.female}</td>
+                                    <td className="num male">{gb.male}</td>
+                                    <td className="num total">{gb.total}</td>
+                                  </tr>
+                                );
+                              })}
+                          </>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* SECTION HEADER */}
@@ -1682,7 +2366,7 @@ export default function Admin() {
                 onClick={load}
                 disabled={loadingData}
               >
-                {loadingData ? "Refreshing..." : "↻ Refresh"}
+                {loadingData ? "Refreshing..." : "Refresh"}
               </button>
             </div>
           </div>
@@ -1728,7 +2412,7 @@ export default function Admin() {
             <div className="sl-search-box">
               <span className="sl-search-icon">⌕</span>
               <input
-                placeholder="Search scholar name, email, contact (11-digit), or Batch..."
+                placeholder="Search scholar name, sex, email, contact (11-digit), or Batch..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -1788,7 +2472,7 @@ export default function Admin() {
                 <thead>
                   <tr>
                     <th style={{ width: "44px" }}>Select</th>
-                    <th>Scholar</th>
+                    <th>Scholar (A–Z)</th>
                     <th>Contact & Email</th>
                     <th>Scholarship</th>
                     <th>Batch</th>
@@ -1932,7 +2616,7 @@ export default function Admin() {
           </div>
 
           <p className="sl-footer-count">
-            Showing <strong>{visible.length}</strong> record(s) ·{" "}
+            Showing <strong>{visible.length}</strong> record(s) sorted A–Z ·{" "}
             <strong>{selected.length}</strong> selected
           </p>
         </section>

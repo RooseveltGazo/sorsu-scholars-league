@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import logo from "../src/images/logo.png"; // I-adjust ang relative path depende sa folder level ng file na ito
+import logo from "../src/images/logo.png";
 
 export default function Home() {
   return (
@@ -17,7 +17,7 @@ export default function Home() {
         </div>
 
         <div>
-          <strong>SCHOLAR’S LEAGUE</strong>
+          <strong>SCHOLARS' LEAGUE</strong>
           <small>Sorsogon State University – Bulan Campus</small>
         </div>
       </header>
@@ -38,7 +38,7 @@ export default function Home() {
 
         <div className="heroActions">
           <Link className="btn primary" href="/login">
-            Continue with Google
+            Log in
           </Link>
         </div>
 

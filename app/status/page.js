@@ -45,6 +45,16 @@ export default function Status() {
     );
   }
 
+  async function handleSignOut() {
+    try {
+      await signOut(auth);
+      router.replace("/");
+    } catch (err) {
+      console.error("Sign out error:", err);
+      setError("Unable to sign out properly. Please try again.");
+    }
+  }
+
   useEffect(() => {
     if (!auth) {
       setError("Firebase authentication is unavailable.");
@@ -54,7 +64,7 @@ export default function Status() {
 
     return onAuthStateChanged(auth, async (u) => {
       if (!u) {
-        router.replace("/login");
+        router.replace("/");
         return;
       }
 
@@ -83,24 +93,86 @@ export default function Status() {
   }, [router]);
 
   const headerJSX = (
-    <header className="topbar">
-      <a href="/" className="brand">
-        <div className="seal">
+    <header
+      className="topbar"
+      style={{
+        height: "68px",
+        padding: "8px 10px",
+        gap: "6px",
+        justifyContent: "space-between",
+        alignItems: "center",
+        flexWrap: "nowrap"
+      }}
+    >
+      <a
+        href="/"
+        className="brand"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "6px",
+          minWidth: 0,
+          flex: "1 1 auto"
+        }}
+      >
+        <div
+          className="seal"
+          style={{
+            width: "28px",
+            height: "28px",
+            flexShrink: 0
+          }}
+        >
           <Image
             src={logo}
             alt="Scholar's League Logo"
-            width={40}
-            height={40}
+            width={28}
+            height={28}
             priority
           />
         </div>
-        <div className="brandText">
-          <strong>SCHOLAR’S LEAGUE</strong>
-          <small>Official Registry Portal</small>
+        <div
+          className="brandText"
+          style={{
+            minWidth: 0,
+            lineHeight: 1.1
+          }}
+        >
+          <strong
+            style={{
+              display: "block",
+              fontSize: "clamp(10px, 2.9vw, 15px)",
+              letterSpacing: "0.01em",
+              whiteSpace: "nowrap"
+            }}
+          >
+            SCHOLAR’S LEAGUE
+          </strong>
+          <small
+            style={{
+              display: "block",
+              fontSize: "clamp(8.5px, 2.2vw, 11.5px)",
+              marginTop: "1px",
+              whiteSpace: "nowrap"
+            }}
+          >
+            Official Registry Portal
+          </small>
         </div>
       </a>
 
-      <span className="pageTag">Application Status</span>
+      <span
+        className="pageTag"
+        style={{
+          fontSize: "clamp(7.5px, 2.1vw, 10.5px)",
+          padding: "4px 7px",
+          letterSpacing: "0.02em",
+          whiteSpace: "nowrap",
+          flexShrink: 0
+        }}
+      >
+        Application Status
+      </span>
     </header>
   );
 
@@ -148,7 +220,7 @@ export default function Status() {
 
               <button
                 className="btn outline"
-                onClick={() => signOut(auth)}
+                onClick={handleSignOut}
               >
                 Sign out
               </button>
@@ -266,7 +338,7 @@ export default function Status() {
 
           <button
             className="btn outline full"
-            onClick={() => signOut(auth)}
+            onClick={handleSignOut}
           >
             Sign out
           </button>
